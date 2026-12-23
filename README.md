@@ -107,6 +107,7 @@ The ready-made modes, which "Add mode" also offers later:
 | FSR, NIS, Lanczos | plain upscaling, for games with good anti-aliasing |
 | Anime4K, CuNNy | drawn graphics |
 | Integer 2x | pixel art |
+| Sharp Bilinear | pixel art that fills the window |
 | No effects | only generating frames |
 
 FSR 4, DLSS and the like cannot be applied from outside, because they need data only the game has.

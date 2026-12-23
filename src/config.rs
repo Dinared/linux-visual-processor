@@ -287,6 +287,8 @@ pub fn presets() -> Vec<Preset> {
             vec![EffectOptions::new("Anime4K/Anime4K_Upscale_CNN_x2_L", double)]),
         preset("CuNNy", "For visual novels and drawn graphics.", vec![EffectOptions::new("CuNNy/CuNNy-fast-DS", double)]),
         preset("Integer 2x", "Doubles every pixel. For pixel art.", vec![EffectOptions::new("Nearest", double)]),
+        preset("Sharp Bilinear", "Fills the window and keeps pixels crisp. For pixel art.",
+            vec![effect("SharpBilinear")]),
         preset("No effects", "Shows the game as it is, for example to only generate frames.", vec![]),
     ]
 }
