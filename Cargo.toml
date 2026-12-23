@@ -3,7 +3,7 @@ name = "linux-visual-processor"
 version = "0.1.0"
 edition = "2024"
 license = "0BSD"
-description = "Run a game inside a window that upscales it with Magpie effects and lsfg-vk frame generation"
+description = "Run a game inside a window that upscales it and generates frames"
 
 [[bin]]
 name = "lvp"

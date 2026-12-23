@@ -50,4 +50,4 @@ Put files into `~/.config/linux-visual-processor/effects`. Supported are
 
 - mpv user shaders (`.glsl`, `.hook`) that hook `MAIN`, `RGB`, `LUMA` or `POSTKERNEL`,
 - RetroArch presets (`.slangp`) without lookup textures, mipmaps, feedback or history,
-- effects in Magpie's format (`.hlsl`).
+- effects in [Magpie's format](https://github.com/Blinue/Magpie/wiki/MagpieFX) (`.hlsl`).

@@ -112,6 +112,10 @@ The ready-made modes, which "Add mode" also offers later:
 
 FSR 4, DLSS and the like cannot be applied from outside, because they need data only the game has.
 
+This project's own `.hlsl` effects are written in
+[Magpie's effect format](https://github.com/Blinue/Magpie/wiki/MagpieFX). You can also add
+other effects in this format, as well as mpv user shaders and RetroArch presets.
+
 Included effects, their licenses and how to add more: [effects/README.md](effects/README.md).
 
 ## Frame generation
