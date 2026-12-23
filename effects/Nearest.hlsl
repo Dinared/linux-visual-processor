@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: 0BSD
+//!MAGPIE EFFECT
+//!VERSION 4
+
+//!TEXTURE
+Texture2D INPUT;
+
+//!SAMPLER
+//!FILTER POINT
+SamplerState sam;
+
+//!PASS 1
+//!STYLE PS
+//!IN INPUT
+//!OUT OUTPUT
+float4 Pass1(float2 pos) {
+	return INPUT.SampleLevel(sam, pos, 0);
+}

@@ -1,0 +1,35 @@
+[package]
+name = "linux-visual-processor"
+version = "0.1.0"
+edition = "2024"
+license = "0BSD"
+description = "Run a game inside a window that upscales it with Magpie effects and lsfg-vk frame generation"
+
+[[bin]]
+name = "lvp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+ash = "0.38.0"
+ash-window = "0.13.0"
+clap = { version = "4.6.10", features = ["derive"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "system_fonts", "glow", "wayland", "x11", "clipboard"] }
+rfd = "0.18.0"
+env_logger = "0.11.13"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+libc = "0.2.192"
+log = "0.4.35"
+raw-window-handle = "0.6.2"
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend", "xwayland", "desktop", "backend_drm"] }
+toml = "1.2.3"
+wayland-client = "0.31.15"
+winit = "0.30.13"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "thin"

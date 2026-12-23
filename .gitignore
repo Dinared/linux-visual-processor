@@ -1,0 +1,24 @@
+/target
+
+# Downloaded by scripts/update-effects.sh
+/effects/ACNet/
+/effects/Anime4K/
+/effects/CuNNy/
+/effects/FSRCNNX/
+/effects/NNEDI3/
+/effects/RAVU/
+/effects/SSimDownscaler/
+/effects/k7_modernAnime/
+/effects/libretro/
+/effects/CAS/*.h
+/effects/CAS/LICENSE.txt
+/effects/FSR/*.h
+/effects/FSR/license.txt
+/effects/NIS/*.dds
+/effects/NIS/*.h
+/effects/NIS/licence.txt
+/effects/SGSR/*.frag
+/effects/SGSR/LICENSE
+/effects/SMAA/*.dds
+/effects/SMAA/SMAA.hlsli
+/effects/SMAA/LICENSE.txt

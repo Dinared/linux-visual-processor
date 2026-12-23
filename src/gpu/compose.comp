@@ -1,0 +1,26 @@
+#version 460
+// Draws one layer of the scene over the output image.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2D source;
+layout(binding = 1) uniform sampler smp;
+layout(binding = 2, rgba8) uniform image2D target;
+layout(push_constant) uniform Push {
+    vec4 src;   // x, y, width, height as fractions of the source
+    ivec4 dst;  // x, y, width, height in target pixels
+    int is_opaque;
+};
+
+void main() {
+    ivec2 first = max(dst.xy, ivec2(0));
+    ivec2 p = first + ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, min(dst.xy + dst.zw, imageSize(target))))) return;
+    vec2 uv = src.xy + src.zw * (vec2(p - dst.xy) + 0.5) / vec2(dst.zw);
+    vec4 c = textureLod(sampler2D(source, smp), uv, 0.0);
+    if (is_opaque != 0) {
+        c.a = 1.0;
+    } else {
+        // Wayland buffers have premultiplied alpha.
+        c += imageLoad(target, p) * (1.0 - c.a);
+    }
+    imageStore(target, p, c);
+}

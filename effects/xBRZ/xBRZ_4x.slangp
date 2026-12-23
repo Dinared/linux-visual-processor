@@ -1,0 +1,6 @@
+# This project's preset for libretro's official 4xBRZ shader, without scaling to the viewport.
+shaders = 1
+shader0 = ../libretro/edge-smoothing/xbrz/shaders/4xbrz.slang
+filter_linear0 = false
+scale_type0 = source
+scale0 = 4.0
