@@ -114,8 +114,7 @@ impl Library {
         }
         let installed: BTreeMap<_, _> = manifests.iter().map(|m| (m.0, m.2.clone())).collect();
 
-        let info = std::fs::read(root.join("appcache/appinfo.vdf")).context("reading Steam's appinfo.vdf")?;
-        let info = app_info(&info, |id| id == STEAM_PLAY || installed.contains_key(&id))
+        let info = read_app_info(&root.join("appcache"), |id| id == STEAM_PLAY || installed.contains_key(&id))
             .context("reading Steam's appinfo.vdf")?;
 
         let mut tools = custom_tools(&root);
@@ -539,6 +538,89 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Reads the `wanted` apps from `appinfo.vdf`, or from the many files that replaced it in
+/// December 2026.
+fn read_app_info(cache: &Path, wanted: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, Vdf>> {
+    let single = cache.join("appinfo.vdf");
+    let split = cache.join("appinfo");
+    if single.exists() || !split.is_dir() {
+        return app_info(&std::fs::read(single)?, wanted);
+    }
+    let mut apps = BTreeMap::new();
+    let mut readable = false;
+    let mut problem = None;
+    for path in std::fs::read_dir(&split)?.filter_map(|f| Some(f.ok()?.path())) {
+        if path.extension().is_none_or(|e| e != "vdf") {
+            continue;
+        }
+        // Steam may be writing one of them right now, which should not hide the others.
+        match std::fs::read(&path).map_err(Into::into).and_then(|file| split_app_info(&file, &wanted)) {
+            Ok(some) => {
+                readable = true;
+                apps.extend(some);
+            }
+            Err(e) => {
+                log::warn!("skipping {}: {e:#}", path.display());
+                problem = Some(e);
+            }
+        }
+    }
+    match problem {
+        Some(e) if !readable => Err(e),
+        None if !readable => bail!("{} is empty", split.display()),
+        _ => Ok(apps),
+    }
+}
+
+/// Reads one of the files in `appinfo/`: a header, an index, the names of keys, and the data.
+fn split_app_info(file: &[u8], wanted: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, Vdf>> {
+    let mut r = Reader(file);
+    let version = r.u32()?;
+    if version != 0x0756_442a {
+        bail!("this version of the file is not supported ({version:#x})");
+    }
+    // The universe, the number of this file and that of all files.
+    r.take(12)?;
+    let count = r.u32()? as usize;
+    let index_size = r.u32()? as usize;
+    let key_count = r.u32()?;
+    let keys_size = r.u32()? as usize;
+    let data_size = r.u32()? as usize;
+    r.take(8)?;
+    let index = r.take(index_size)?;
+    let mut keys = Reader(r.take(keys_size)?);
+    let keys = (0..key_count).map(|_| keys.string()).collect::<Result<Vec<_>>>()?;
+    let data = r.take(data_size)?;
+
+    let mut apps = BTreeMap::new();
+    if count == 0 {
+        return Ok(apps);
+    }
+    let entry_size = index_size / count;
+    if entry_size < 12 {
+        bail!("the index is damaged");
+    }
+    for entry in index.chunks_exact(entry_size) {
+        let mut entry = Reader(entry);
+        let (id, offset, size) = (entry.u32()?, entry.u32()? as usize, entry.u32()? as usize);
+        if !wanted(id) {
+            continue;
+        }
+        let read = || {
+            let mut app = Reader(data.get(offset..).context("the file is cut off")?);
+            let mut app = Reader(app.take(size)?);
+            // A checksum.
+            app.take(20)?;
+            app.map(Some(&keys), 0)
+        };
+        match read() {
+            Ok(info) => drop(apps.insert(id, info.get("appinfo").clone())),
+            Err(e) => log::warn!("skipping Steam app {id}: {e:#}"),
+        }
+    }
+    Ok(apps)
+}
+
 /// Reads the `wanted` apps from `appinfo.vdf`.
 fn app_info(file: &[u8], wanted: impl Fn(u32) -> bool) -> Result<BTreeMap<u32, Vdf>> {
     let mut r = Reader(file);
@@ -613,6 +695,45 @@ mod tests {
         file.extend((keys.len() as u32).to_le_bytes());
         keys.iter().for_each(|k| file.extend(k.bytes().chain([0])));
         fs::write(path, file).unwrap();
+    }
+
+    fn write_split_app_info(path: &Path, apps: &[(u32, &str)]) {
+        let (mut keys, mut index, mut data) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, text) in apps {
+            let start = data.len();
+            data.extend([0; 20]);
+            binary(&parse_text(&format!("appinfo {{ {text} }}")).unwrap(), &mut keys, &mut data);
+            for n in [*id, start as u32, (data.len() - start) as u32, 64] {
+                index.extend(n.to_le_bytes());
+            }
+            index.extend([0; 64]);
+        }
+        let names: Vec<u8> = keys.iter().flat_map(|k| k.bytes().chain([0])).collect();
+        let sizes = [apps.len(), index.len(), keys.len(), names.len(), data.len(), 0, 0];
+        let header = [0x0756_442a, 1, 0, 256].into_iter().chain(sizes.map(|n| n as u32));
+        let file = header.flat_map(u32::to_le_bytes).chain(index).chain(names).chain(data);
+        fs::write(path, file.collect::<Vec<_>>()).unwrap();
+    }
+
+    #[test]
+    fn reads_split_app_info() {
+        let cache = std::env::temp_dir().join(format!("lvp-appinfo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cache);
+        assert!(read_app_info(&cache, |_| true).is_err());
+        let split = cache.join("appinfo");
+        fs::create_dir_all(&split).unwrap();
+        assert!(read_app_info(&cache, |_| true).is_err());
+        write_split_app_info(&split.join("appinfo_00.vdf"), &[(10, "common { name A }"), (20, "common { name B }")]);
+        write_split_app_info(&split.join("appinfo_01.vdf"), &[(30, "common { name C }")]);
+        write_split_app_info(&split.join("appinfo_02.vdf"), &[]);
+        fs::write(split.join("appinfo_03.vdf"), b"damaged").unwrap();
+        let apps = read_app_info(&cache, |id| id != 10).unwrap();
+        let names: Vec<_> = apps.iter().map(|(id, a)| (*id, a.get("common").get("name").text())).collect();
+        assert_eq!(names, [(20, "B"), (30, "C")]);
+        // An older Steam brings the single file back.
+        write_app_info(&cache.join("appinfo.vdf"), &[(40, "common { name D }")]);
+        assert!(read_app_info(&cache, |_| true).unwrap().keys().eq(&[40]));
+        fs::remove_dir_all(&cache).unwrap();
     }
 
     #[test]

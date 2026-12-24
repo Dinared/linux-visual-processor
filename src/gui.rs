@@ -282,7 +282,8 @@ impl App {
                 Some((steam, Some(app))) => {
                     (!steam.has_files(app)).then_some("Its files are missing. Update or verify it in Steam")
                 }
-                _ => Some("Not installed in Steam"),
+                Some((_, None)) => Some("Not installed in Steam"),
+                None => Some("Steam was not found, or its list of games could not be read"),
             }
         } else if game.program.is_empty() {
             Some("Choose the program to run")
