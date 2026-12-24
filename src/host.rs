@@ -1,9 +1,9 @@
 //! The window on the user's desktop. Forwards input to the compositor.
 
-use crate::compositor::{self, Event, Grab};
+use crate::compositor::{self, Event, Grab, Pace};
 use crate::config::{FrameGen, Mode};
 use crate::gpu::{Gpu, dmabuf, present::Surface};
-use crate::render::{Mailbox, Renderer};
+use crate::render::{Mailbox, Renderer, Timing};
 use anyhow::{Context, Result, anyhow};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use smithay::reexports::calloop::channel::{Sender, channel};
@@ -36,6 +36,7 @@ pub struct Session {
     pub screen: (u32, u32),
     pub window: Option<(u32, u32)>,
     pub fullscreen: bool,
+    pub sixty_fps: bool,
     pub frame_gen: FrameGen,
 }
 
@@ -59,7 +60,9 @@ struct App {
 // Fields drop in order: threads are joined before the window goes away.
 struct Running {
     events: Sender<Event>,
-    frame_gen: bool,
+    /// Frames on the screen for each one of the game.
+    frames: u32,
+    sixty_fps: bool,
     renderer: Option<JoinHandle<()>>,
     compositor: Option<JoinHandle<()>>,
     window: Window,
@@ -119,7 +122,8 @@ impl App {
         self.mailbox.resize(window.inner_size().into());
 
         let generator = session.frame_gen.enabled.then_some(session.frame_gen.generator);
-        let frame_gen = generator.is_some();
+        let frames = session.frame_gen.frames();
+        let timing = Timing { generator, frames, sixty_fps: session.sixty_fps };
         let command = match session.source {
             Source::Game(command) => command,
             Source::Recording(path, range) => {
@@ -127,20 +131,20 @@ impl App {
                 let renderer = {
                     let (mailbox, events, mode) = (self.mailbox.clone(), events.clone(), session.mode);
                     spawn("render", self.proxy.clone(), move || {
-                        Renderer::new(gpu, surface, mailbox, events, mode, generator)?.run()
+                        Renderer::new(gpu, surface, mailbox, events, mode, timing)?.run()
                     })?
                 };
                 let mailbox = self.mailbox.clone();
                 let player = spawn("player", self.proxy.clone(), move || {
                     crate::video::play(&path, &range, &mailbox, &receiver)
                 })?;
-                return Ok(Running { events, frame_gen, renderer: Some(renderer), compositor: Some(player), window });
+                return Ok(Running { events, frames, sixty_fps: session.sixty_fps, renderer: Some(renderer), compositor: Some(player), window });
             }
         };
         let options = compositor::Options {
             command,
             screen: session.screen,
-            refresh: game_refresh(self.refresh, frame_gen),
+            pace: pace(self.refresh, frames, session.sixty_fps),
             formats: dmabuf::supported_formats(&gpu),
             render_node: gpu.render_node,
             keymap: crate::keymap::from_desktop(),
@@ -148,13 +152,13 @@ impl App {
         log::info!(
             "monitor runs at {:.2} Hz, the game is limited to {:.2} fps",
             self.refresh as f64 / 1000.0,
-            options.refresh as f64 / 1000.0
+            options.pace.refresh as f64 / 1000.0
         );
         let (events, receiver) = channel();
         let renderer = {
             let (mailbox, events, mode) = (self.mailbox.clone(), events.clone(), session.mode);
             spawn("render", self.proxy.clone(), move || {
-                Renderer::new(gpu, surface, mailbox, events, mode, generator)?.run()
+                Renderer::new(gpu, surface, mailbox, events, mode, timing)?.run()
             })?
         };
         let compositor = {
@@ -164,7 +168,7 @@ impl App {
                 compositor::run(options, mailbox, (events, receiver), host)
             })?
         };
-        Ok(Running { events, frame_gen, renderer: Some(renderer), compositor: Some(compositor), window })
+        Ok(Running { events, frames, sixty_fps: session.sixty_fps, renderer: Some(renderer), compositor: Some(compositor), window })
     }
 
     fn update_refresh(&mut self, event_loop: &ActiveEventLoop) {
@@ -174,14 +178,23 @@ impl App {
             log::info!("monitor changed to {:.2} Hz", refresh as f64 / 1000.0);
             self.refresh = refresh;
             self.mailbox.set_refresh(refresh);
-            let _ = running.events.send(Event::Refresh(game_refresh(refresh, running.frame_gen)));
+            let _ = running.events.send(Event::Pace(pace(refresh, running.frames, running.sixty_fps)));
         }
     }
 }
 
-/// Frame generation doubles the frame rate, so the game gets exactly half.
-fn game_refresh(refresh: u32, frame_gen: bool) -> u32 {
-    if frame_gen { refresh / 2 } else { refresh }
+/// Frame generation multiplies the frame rate, so the game gets exactly its share. In mHz, so nothing
+/// that matters is lost to rounding.
+///
+/// Games made for 60 fps get that instead, and a clock of their own: the display may want fewer or
+/// more frames. If it is as good as 60 already, following it is smoother.
+pub fn pace(refresh: u32, frames: u32, sixty_fps: bool) -> Pace {
+    let share = refresh / frames;
+    if sixty_fps && share.abs_diff(60_000) > 300 {
+        Pace { refresh: 60_000, own_clock: true }
+    } else {
+        Pace { refresh: share, own_clock: false }
+    }
 }
 
 fn refresh_rate(event_loop: &ActiveEventLoop, window: &Window) -> u32 {
@@ -328,5 +341,23 @@ impl ApplicationHandler<HostRequest> for App {
         if let (DeviceEvent::MouseMotion { delta }, Some(running)) = (event, &self.running) {
             let _ = running.events.send(Event::PointerDelta(delta.0, delta.1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn games_get_their_share_or_60() {
+        let display = |refresh| Pace { refresh, own_clock: false };
+        let clock = Pace { refresh: 60_000, own_clock: true };
+        assert_eq!(pace(165_000, 1, false), display(165_000));
+        assert_eq!(pace(165_000, 2, false), display(82_500));
+        for frames in 1..=4 {
+            assert_eq!(pace(165_000, frames, true), clock);
+        }
+        assert_eq!(pace(50_000, 1, true), clock);
+        assert_eq!(pace(119_880, 2, true), display(59_940));
     }
 }

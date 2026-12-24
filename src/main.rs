@@ -113,6 +113,10 @@ struct Overrides {
     /// Program that generates frames; the game's setting by default
     #[arg(long, value_enum)]
     generator: Option<config::Generator>,
+    /// Frames on the screen for each one of the game, up to 10 with lsfg-vk, 5 with MAKO FG and 4
+    /// with OpenFG; the game's setting by default
+    #[arg(long, value_parser = clap::value_parser!(u32).range(2..=config::MAX_MULTIPLIER as i64))]
+    multiplier: Option<u32>,
 }
 
 fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -175,6 +179,7 @@ fn main() -> Result<()> {
                 screen: window,
                 window: Some(window),
                 fullscreen: true,
+                sixty_fps: false,
                 frame_gen,
             })
         }
@@ -207,6 +212,10 @@ fn play(config: Config, game: Game, command: std::process::Command, overrides: O
     let mut frame_gen = game.frame_gen;
     frame_gen.enabled &= !overrides.no_frame_gen;
     frame_gen.generator = overrides.generator.unwrap_or(frame_gen.generator);
+    frame_gen.multiplier = overrides.multiplier.unwrap_or(frame_gen.multiplier);
+    if frame_gen.enabled && frame_gen.frames() != frame_gen.multiplier {
+        log::warn!("{} cannot do {}x, using {}x", frame_gen.generator.name(), frame_gen.multiplier, frame_gen.frames());
+    }
     // SAFETY: no threads have been started yet.
     unsafe { launch::prepare_own_environment(&frame_gen, &config) };
     if frame_gen.enabled && !launch::is_available(frame_gen.generator) {
@@ -219,6 +228,7 @@ fn play(config: Config, game: Game, command: std::process::Command, overrides: O
         screen: overrides.screen.unwrap_or(game.screen),
         window: overrides.window,
         fullscreen: overrides.fullscreen || game.fullscreen,
+        sixty_fps: game.sixty_fps,
         frame_gen,
     })
 }

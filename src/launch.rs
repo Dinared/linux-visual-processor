@@ -37,11 +37,12 @@ pub unsafe fn prepare_own_environment(frame_gen: &FrameGen, config: &Config) {
         return;
     }
     let flow_scale = frame_gen.flow_scale.clamp(0.25, 1.0).to_string();
+    let multiplier = frame_gen.frames().to_string();
     match frame_gen.generator {
         Generator::Lsfg => {
             unsafe { std::env::remove_var("DISABLE_LSFGVK") };
             set("LSFGVK_ENV", "1");
-            set("LSFGVK_MULTIPLIER", "2");
+            set("LSFGVK_MULTIPLIER", &multiplier);
             set("LSFGVK_FLOW_SCALE", &flow_scale);
             set("LSFGVK_PERFORMANCE_MODE", if frame_gen.performance_mode { "1" } else { "0" });
             if !config.lsfg_dll.is_empty() {
@@ -53,7 +54,7 @@ pub unsafe fn prepare_own_environment(frame_gen: &FrameGen, config: &Config) {
             set("ENABLE_MAKO", "1");
             set("MAKO_ENV", "1");
             set("MAKO_FRAME_GENERATION_MODEL", "mako-fg");
-            set("MAKO_MULTIPLIER", "2");
+            set("MAKO_MULTIPLIER", &multiplier);
             set("MAKO_FLOW_SCALE", &flow_scale);
             set("MAKO_FG_MODE", if frame_gen.performance_mode { "performance" } else { "quality" });
         }
@@ -62,10 +63,10 @@ pub unsafe fn prepare_own_environment(frame_gen: &FrameGen, config: &Config) {
             // The user's settings for games should not matter here.
             set("OPENFG_CONFIG", "/dev/null");
             set("OPENFG_ENABLE", "1");
-            set("OPENFG_MULTIPLIER", "2");
+            set("OPENFG_MULTIPLIER", &multiplier);
             set("OPENFG_GENERATOR", "ffx");
             set("OPENFG_PERFORMANCE_MODE", if frame_gen.performance_mode { "1" } else { "0" });
-            // Otherwise it stops near half the refresh rate, which is where we always are.
+            // Otherwise it stops near the game's share of the refresh rate, which is where we always are.
             set("OPENFG_TARGET_FPS", "0");
             set("OPENFG_MAX_PRESENTED_FPS", "0");
         }

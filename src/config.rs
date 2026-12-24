@@ -136,6 +136,9 @@ pub enum Generator {
     OpenFg,
 }
 
+/// The largest multiplier of any generator.
+pub const MAX_MULTIPLIER: u32 = 10;
+
 impl Generator {
     pub const ALL: [Self; 3] = [Self::Lsfg, Self::Mako, Self::OpenFg];
 
@@ -152,6 +155,16 @@ impl Generator {
     pub fn has_flow_scale(self) -> bool {
         self != Self::OpenFg
     }
+
+    /// The largest [`FrameGen::multiplier`] it accepts.
+    pub fn max_multiplier(self) -> u32 {
+        match self {
+            // It has no limit of its own, but more is of no use.
+            Self::Lsfg => MAX_MULTIPLIER,
+            Self::Mako => 5,
+            Self::OpenFg => 4,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,6 +172,8 @@ impl Generator {
 pub struct FrameGen {
     pub enabled: bool,
     pub generator: Generator,
+    /// Frames on the screen for each one of the game, at least 2. See [`Self::frames`].
+    pub multiplier: u32,
     /// Resolution scale of the motion estimation, 0.25 to 1.
     pub flow_scale: f32,
     pub performance_mode: bool,
@@ -166,7 +181,15 @@ pub struct FrameGen {
 
 impl Default for FrameGen {
     fn default() -> Self {
-        Self { enabled: true, generator: Generator::default(), flow_scale: 1.0, performance_mode: false }
+        Self { enabled: true, generator: Generator::default(), multiplier: 2, flow_scale: 1.0, performance_mode: false }
+    }
+}
+
+impl FrameGen {
+    /// Frames on the screen for each one of the game: 1 if disabled, otherwise the multiplier within
+    /// the limits of the generator.
+    pub fn frames(&self) -> u32 {
+        if self.enabled { self.multiplier.clamp(2, self.generator.max_multiplier()) } else { 1 }
     }
 }
 
@@ -208,6 +231,8 @@ pub struct Game {
     /// Size of the virtual screen the game sees.
     pub screen: (u32, u32),
     pub fullscreen: bool,
+    /// Hold the game to 60 fps, whatever the monitor and the multiplier.
+    pub sixty_fps: bool,
     pub frame_gen: FrameGen,
 }
 
@@ -226,6 +251,7 @@ impl Default for Game {
             mode: String::new(),
             screen: (1280, 720),
             fullscreen: false,
+            sixty_fps: false,
             frame_gen: FrameGen::default(),
         }
     }
@@ -338,6 +364,19 @@ mod tests {
         let taken = ["Game".to_owned(), "Game 2".to_owned()];
         assert_eq!(unique_name("Game", &taken), "Game 3");
         assert_eq!(unique_name("Other", &taken), "Other");
+    }
+
+    #[test]
+    fn multiplier_stays_within_limits() {
+        let frames = |generator, multiplier| FrameGen { generator, multiplier, ..Default::default() }.frames();
+        assert_eq!(FrameGen::default().frames(), 2);
+        assert_eq!(frames(Generator::Lsfg, 0), 2);
+        assert_eq!(frames(Generator::Lsfg, 6), 6);
+        assert_eq!(frames(Generator::Mako, 6), 5);
+        assert_eq!(frames(Generator::OpenFg, 6), 4);
+        assert_eq!(FrameGen { enabled: false, multiplier: 3, ..Default::default() }.frames(), 1);
+        // Configurations from before there was a choice.
+        assert_eq!(toml::from_str::<FrameGen>("enabled = true").unwrap().frames(), 2);
     }
 
     #[test]

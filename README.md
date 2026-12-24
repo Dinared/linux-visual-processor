@@ -1,10 +1,10 @@
 # Linux Visual Processor
 
 Runs a game inside a window that scales its picture through a chain of effects, like
-[Magpie](https://github.com/Blinue/Magpie) does on Windows, and doubles its frame rate with
+[Magpie](https://github.com/Blinue/Magpie) does on Windows, and multiplies its frame rate with
 [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk).
 
-    game at half the refresh rate → your effects → fit to the window → lsfg-vk → screen
+    game at a fraction of the refresh rate → your effects → fit to the window → lsfg-vk → screen
 
 The game runs on a virtual screen of its own, so it can be scaled on any desktop.
 
@@ -121,10 +121,21 @@ Included effects, their licenses and how to add more: [effects/README.md](effect
 ## Frame generation
 
 The game is held to exactly half of the monitor's refresh rate, and the generator adds every other
-frame from the final picture in the window. The limit holds even if the game has vsync off.
+frame from the final picture in the window. With a higher multiplier the game gets a smaller share: at
+3x a third, at 4x a quarter. That suits fast monitors, because delay and visible errors grow as the
+game's own frame rate falls. The limit holds even if the game has vsync off.
+
+Games made for 60 fps often run too fast or too slow at any other rate. "This is a 60 FPS game" in
+the settings of a game holds it to 60 Hz with any monitor and multiplier. If 60 times the multiplier
+is more than the refresh rate, the game keeps its speed but some of its frames are not shown, so
+choose a multiplier that fits: up to 2x at 120 Hz or 165 Hz, 3x at 180 Hz and 4x at 240 Hz.
+With lsfg-vk, the frames that are shown then skip the queue of the display, which keeps the delay low.
+
 All generators are disabled inside the game so that they are not applied twice.
 
-Each game has its own choice between lsfg-vk, MAKO FG and OpenFG, and `--generator` overrides it. None
+Each game has its own choice between lsfg-vk, MAKO FG and OpenFG, and `--generator` overrides it.
+The multiplier (`--multiplier`) goes up to 10x with lsfg-vk, 5x with MAKO FG and 4x with OpenFG;
+`lvp compare` always uses 2x. None
 of them is part of this project: install the one you want. The settings here replace those in MAKO's
 and OpenFG's own configuration.
 

@@ -389,6 +389,11 @@ impl App {
             row(ui, "Window", |ui| {
                 ui.checkbox(&mut game.fullscreen, "Start in fullscreen (Ctrl+Alt+F switches)");
             });
+            row(ui, "Frame rate", |ui| {
+                ui.checkbox(&mut game.sixty_fps, "This is a 60 FPS game").on_hover_text(
+                    "The game always runs at 60 Hz, whatever the monitor and the multiplier. If 60 times the multiplier is more than the refresh rate, some of its frames are not shown.",
+                );
+            });
         });
         frame_gen_section(ui, &mut game.frame_gen, &self.generators);
 
@@ -823,7 +828,7 @@ fn scaling(ui: &mut Ui, scaling: &mut Scaling) {
 fn frame_gen_section(ui: &mut Ui, frame_gen: &mut FrameGen, available: &[Generator]) {
     section(ui, "Frame generation", |ui| {
         row(ui, "", |ui| {
-            ui.checkbox(&mut frame_gen.enabled, "Run at half the refresh rate and generate every other frame");
+            ui.checkbox(&mut frame_gen.enabled, "Run below the refresh rate and generate the frames in between");
         });
         if frame_gen.enabled {
             row(ui, "Generator", |ui| {
@@ -832,6 +837,12 @@ fn frame_gen_section(ui: &mut Ui, frame_gen: &mut FrameGen, available: &[Generat
                         ui.selectable_value(&mut frame_gen.generator, generator, generator.name());
                     }
                 });
+            });
+            row(ui, "Multiplier", |ui| {
+                let range = 2..=frame_gen.generator.max_multiplier();
+                ui.add(Slider::new(&mut frame_gen.multiplier, range).suffix("x")).on_hover_text(
+                    "The game runs at the refresh rate divided by this. More means more delay and more visible errors.",
+                );
             });
             if frame_gen.generator.has_flow_scale() {
                 row(ui, "Flow scale", |ui| {

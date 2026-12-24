@@ -275,7 +275,7 @@ fn capture(gpu: &Arc<Gpu>, command: Command, size: (u32, u32), output: &Path) ->
         command,
         screen: size,
         // Only advertised: the program gets to continue when its last frame was taken.
-        refresh: 480_000,
+        pace: compositor::Pace { refresh: 480_000, own_clock: false },
         formats: dmabuf::supported_formats(gpu),
         render_node: gpu.render_node,
         keymap: None,

@@ -20,7 +20,7 @@ use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::calloop::channel::{Channel, Event as ChannelEvent, Sender};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -82,16 +82,24 @@ pub enum Event {
     /// evdev key code.
     Key { code: u32, pressed: bool },
     Focus(bool),
-    /// Refresh rate the game should see, in mHz.
-    Refresh(u32),
+    Pace(Pace),
     Close,
+}
+
+/// How fast the game may run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pace {
+    /// Refresh rate the game sees, in mHz.
+    pub refresh: u32,
+    /// Keep to `refresh` by ourselves instead of waiting for the display's ticks.
+    pub own_clock: bool,
 }
 
 pub struct Options {
     pub command: Command,
     /// Size of the virtual screen.
     pub screen: (u32, u32),
-    pub refresh: u32,
+    pub pace: Pace,
     pub formats: Vec<Format>,
     pub render_node: Option<libc::dev_t>,
     /// The host's keymap, if known.
@@ -174,6 +182,8 @@ struct State {
     /// Buffers of the game waiting to be handed back, one per tick. A game renders into a small
     /// fixed set of buffers, so this limits its frame rate even if it ignores vsync.
     returns: VecDeque<WlBuffer>,
+    /// The timer that replaces the display's ticks, see [`Pace::own_clock`].
+    clock: Option<RegistrationToken>,
 
     /// Frames the game submitted since the given time, for the debug log.
     submitted: (u32, Instant),
@@ -271,6 +281,7 @@ pub fn run(
         targets: vec![],
         dirty: false,
         returns: VecDeque::new(),
+        clock: None,
         submitted: (0, Instant::now()),
         cursor: CursorImageStatus::default_named(),
         pointer: Point::default(),
@@ -290,7 +301,7 @@ pub fn run(
     RelativePointerManagerState::new::<State>(&dh);
     PointerConstraintsState::new::<State>(&dh);
     OutputManagerState::new_with_xdg_output::<State>(&dh);
-    state.set_refresh(options.refresh);
+    state.set_pace(options.pace)?;
     if let Some(keymap) = options.keymap {
         let keyboard = state.seat.get_keyboard().unwrap();
         if let Err(e) = keyboard.set_keymap_from_string(&mut state, keymap) {
@@ -389,10 +400,25 @@ impl State {
         self.start.elapsed().as_millis() as u32
     }
 
-    fn set_refresh(&mut self, refresh: u32) {
+    fn set_pace(&mut self, Pace { refresh, own_clock }: Pace) -> Result<()> {
         let mode = OutputMode { size: (self.screen.w, self.screen.h).into(), refresh: refresh as i32 };
         self.output.change_current_state(Some(mode), Some(Transform::Normal), None, Some((0, 0).into()));
         self.output.set_preferred(mode);
+        if let Some(clock) = self.clock.take() {
+            self.handle.remove(clock);
+        }
+        if own_clock {
+            let period = Duration::from_secs_f64(1000.0 / refresh as f64);
+            let timer = Timer::from_duration(period);
+            let clock = self.handle.insert_source(timer, move |due, _, state| {
+                state.tick();
+                // Counts from when it was due, so that delays do not add up.
+                let (next, now) = (due + period, Instant::now());
+                TimeoutAction::ToInstant(if next > now { next } else { now + period })
+            });
+            self.clock = Some(clock.map_err(|e| anyhow!("{e}"))?);
+        }
+        Ok(())
     }
 
     fn handle(&mut self, event: Event) {
@@ -400,6 +426,7 @@ impl State {
         let pointer = self.seat.get_pointer().unwrap();
         let time = self.time();
         match event {
+            Event::Tick if self.clock.is_some() => {}
             Event::Tick => self.tick(),
             Event::Released(r) if r.limited => self.returns.push_back(r.buffer),
             Event::Released(r) => r.buffer.release(),
@@ -455,7 +482,11 @@ impl State {
                 }
                 self.update_focus();
             }
-            Event::Refresh(mhz) => self.set_refresh(mhz),
+            Event::Pace(pace) => {
+                if let Err(e) = self.set_pace(pace) {
+                    self.quit = Some(Err(e));
+                }
+            }
             Event::Close => {
                 if self.close_requested.is_some() || self.windows.is_empty() {
                     self.quit = Some(Ok(()));

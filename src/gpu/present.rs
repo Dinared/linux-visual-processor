@@ -207,14 +207,22 @@ impl Swapchain {
     /// Waits until the picture before the last presented one is on the screen. It may take longer
     /// than `timeout`, for example while the window is hidden, which does not matter.
     pub fn wait_for_previous(&self, timeout: Duration) {
-        let previous = self.presented.get().saturating_sub(1);
-        if let (Some(extension), 1..) = (&self.gpu.present_wait, previous) {
-            // SAFETY: the swapchain is alive and got this number. Errors show up when presenting.
-            let _ = unsafe { extension.wait_for_present(self.swapchain, previous, timeout.as_nanos() as u64) };
-        }
+        self.wait_for(self.presented.get().saturating_sub(1), timeout);
     }
 
-    /// `numbered` makes [`Self::wait_for_previous`] possible.
+    /// Like [`Self::wait_for_previous`] for the last picture. lsfg-vk hands its number to the first
+    /// of the generated pictures that go before it. Returns whether it is on the screen.
+    pub fn wait_for_last(&self, timeout: Duration) -> bool {
+        self.wait_for(self.presented.get(), timeout)
+    }
+
+    fn wait_for(&self, number: u64, timeout: Duration) -> bool {
+        let (Some(extension), 1..) = (&self.gpu.present_wait, number) else { return false };
+        // SAFETY: the swapchain is alive and got this number. Errors show up when presenting.
+        unsafe { extension.wait_for_present(self.swapchain, number, timeout.as_nanos() as u64) }.is_ok()
+    }
+
+    /// `numbered` makes [`Self::wait_for_previous`] and the like possible.
     pub fn present(&self, index: u32, numbered: bool) -> Result<Result<(), OutOfDate>> {
         let (wait, chains, indices) = ([self.finished(index)], [self.swapchain], [index]);
         let ids = [self.presented.get() + 1];

@@ -2,8 +2,11 @@
 //!
 //! Presentation is also what paces the game. Each iteration first waits for room in the FIFO
 //! swapchain and then sends one [`Event::Tick`]; the compositor lets the game produce one frame per
-//! tick. With frame generation lsfg-vk turns every present into two, so the display takes our
-//! frames at exactly half its refresh rate, and that is the rate of the ticks.
+//! tick. With frame generation every present turns into two or more, so the display takes our
+//! frames at exactly that fraction of its refresh rate, and that is the rate of the ticks.
+//!
+//! Games held to 60 fps are the exception: the compositor ignores the ticks and uses a clock of its
+//! own. If that is faster than the display, only the newest picture is shown.
 
 use crate::compositor::Event;
 use crate::config::{Generator, Mode};
@@ -91,6 +94,44 @@ impl Mailbox {
     }
 }
 
+/// How the pictures get their time on the screen.
+#[derive(Clone, Copy)]
+pub struct Timing {
+    pub generator: Option<Generator>,
+    /// Frames on the screen for each one of ours.
+    pub frames: u32,
+    /// Whether the game was made for 60 fps, see [`crate::host::pace`].
+    pub sixty_fps: bool,
+}
+
+/// Keeps the queue of the display short when the game is faster than it and does not wait for it:
+/// the next frame is chosen as late as possible instead of joining a full queue.
+struct Lateness {
+    /// Time to scale a frame and generate others before the display needs them.
+    margin: Duration,
+    /// When the last frame appeared.
+    shown: Option<Instant>,
+}
+
+impl Lateness {
+    const START: Duration = Duration::from_millis(8);
+    const STEP: Duration = Duration::from_millis(1);
+
+    fn new() -> Self {
+        Self { margin: Self::START, shown: None }
+    }
+
+    /// Called when a frame appeared, with the time each one stays. Returns how long to wait.
+    fn wait(&mut self, now: Instant, interval: Duration) -> Duration {
+        // It came too late, so the one before stayed for longer.
+        if self.shown.is_some_and(|shown| now - shown > interval.mul_f64(1.2)) {
+            self.margin = (self.margin + Self::STEP).min(interval);
+        }
+        self.shown = Some(now);
+        interval.saturating_sub(self.margin)
+    }
+}
+
 struct Slot {
     cmd: vk::CommandBuffer,
     fence: vk::Fence,
@@ -111,7 +152,7 @@ pub struct Renderer {
     mailbox: Arc<Mailbox>,
     events: Sender<Event>,
     mode: Mode,
-    generator: Option<Generator>,
+    timing: Timing,
     composer: Composer,
     library: Library,
     pool: vk::CommandPool,
@@ -135,7 +176,7 @@ impl Renderer {
         mailbox: Arc<Mailbox>,
         events: Sender<Event>,
         mode: Mode,
-        generator: Option<Generator>,
+        timing: Timing,
     ) -> Result<Self> {
         let mut library = Library::default();
         for effect in mode.effects.iter().chain([&mode.downscaler]) {
@@ -178,7 +219,7 @@ impl Renderer {
             mailbox,
             events,
             mode,
-            generator,
+            timing,
             library,
             pool,
             slots,
@@ -199,6 +240,7 @@ impl Renderer {
         let mut dumped = true;
         let mut stats = Stats::new();
         let mut last_tick = Instant::now();
+        let mut lateness = Lateness::new();
         loop {
             let (window, refresh, quit) = {
                 let i = self.mailbox.inbox.lock().unwrap();
@@ -207,8 +249,12 @@ impl Renderer {
             if quit {
                 return Ok(());
             }
-            let divisor = if self.generator.is_some() { 2.0 } else { 1.0 };
-            let interval = Duration::from_secs_f64(divisor * 1000.0 / refresh as f64);
+            let interval = Duration::from_secs_f64(self.timing.frames as f64 * 1000.0 / refresh as f64);
+            // The others do not say which of their pictures gets the number to wait for.
+            let late = self.timing.generator == Some(Generator::Lsfg)
+                && self.timing.sixty_fps
+                && refresh / self.timing.frames < 60_000
+                && crate::host::pace(refresh, self.timing.frames, true).own_clock;
             if window.0 == 0 || window.1 == 0 {
                 self.wait_for_change(interval);
                 continue;
@@ -251,16 +297,24 @@ impl Renderer {
 
             self.update_recorder()?;
             self.draw(slot, index)?;
-            stats.frame();
             dumped = false;
             let swapchain = self.swapchain.as_ref().unwrap();
-            let paced = self.generator == Some(Generator::OpenFg);
-            if swapchain.present(index, paced)?.is_err() {
+            if stats.frame() && late {
+                log::debug!("frames are chosen {:?} before they are needed", lateness.margin);
+            }
+            let paced = self.timing.generator == Some(Generator::OpenFg);
+            if swapchain.present(index, paced || late)?.is_err() {
                 self.recreate_later()?;
             } else if paced {
                 // Where the others wait, it leaves out frames. With the last frame on the screen,
-                // only the two pictures of this one are in the queue.
+                // only the pictures of this one are in the queue.
                 swapchain.wait_for_previous(Duration::from_millis(100));
+            } else if late {
+                if swapchain.wait_for_last(Duration::from_millis(100)) {
+                    std::thread::sleep(lateness.wait(Instant::now(), interval));
+                } else {
+                    lateness.shown = None;
+                }
             }
             self.next_slot = (slot + 1) % self.slots.len();
         }
@@ -456,12 +510,33 @@ impl Stats {
     }
 
     /// Counts a frame. Returns true every few seconds.
-    fn frame(&mut self) {
+    fn frame(&mut self) -> bool {
         self.frames += 1;
         let elapsed = self.since.elapsed();
         if elapsed >= Duration::from_secs(2) {
             log::debug!("{:.2} real frames per second", self.frames as f64 / elapsed.as_secs_f64());
             *self = Self::new();
+            return true;
         }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_chosen_earlier_after_being_late() {
+        let interval = Duration::from_millis(18);
+        let mut lateness = Lateness::new();
+        let start = Instant::now();
+        assert_eq!(lateness.wait(start, interval), Duration::from_millis(10));
+        assert_eq!(lateness.wait(start + interval, interval), Duration::from_millis(10));
+        assert_eq!(lateness.wait(start + interval * 3, interval), Duration::from_millis(9));
+        for i in 2..50 {
+            lateness.wait(start + interval * 3 * i, interval);
+        }
+        assert_eq!(lateness.margin, interval);
     }
 }
